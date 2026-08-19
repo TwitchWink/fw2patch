@@ -48,7 +48,8 @@ public [onewili](https://github.com/freewili/onewili) API.)
   fails if anything other than the planned bytes changed, then re-parses the
   output and confirms the patch reads back correctly.
 - **Reversible.** `revert` restores the stock bytes; on v07 the result is
-  byte-identical to stock firmware (and you should keep a backup anyway).
+  byte-identical to stock firmware. Even so, keep a copy of the original
+  `FW2Display.uf2` — the flashing steps below stash one right on the SD card.
 
 Why a byte-patched image boots at all: the v07 display image's RP2350
 `IMAGE_DEF` contains no `HASH_DEF` or `SIGNATURE` (the bootrom does not verify
@@ -67,8 +68,11 @@ $ python3 fw2patch.py apply  FW2Display.uf2 -p lightshow-manual
 $ python3 fw2patch.py revert FW2Display.patched.uf2 -p lightshow-manual
 ```
 
-`apply` writes `FW2Display.patched.uf2` by default (`-o` to choose a path)
-and prints the input/output SHA-256 plus exactly which bytes changed.
+`apply` writes `FW2Display.patched.uf2` by default and prints the input/output
+SHA-256 plus exactly which bytes changed. Use `-o` to choose the path — when
+writing to the SD card, name it `FW2Display.uf2` (the only name the flasher
+reads; see [Flashing procedure](#flashing-procedure-v07)). The input file is
+never modified, and `-o` refuses to overwrite it.
 
 ### Known-good hashes (v07)
 
@@ -82,24 +86,60 @@ and prints the input/output SHA-256 plus exactly which bytes changed.
 ## Flashing procedure (v07)
 
 The display CPU's flash is not directly writable from a computer; the
-supported path is the board's own **Display Flasher**, which flashes
-`/firmware/FW2Display.uf2` from SD card A.
+supported path is the board's own **Display Flasher**, which reads a single,
+**hardcoded** filename — `/firmware/FW2Display.uf2` — off SD card A and writes
+it to the display CPU. (The flasher takes no filename argument and does not
+offer a picker; verified in the Main firmware.)
+
+Two consequences worth knowing:
+
+- **The file you flash must be named exactly `FW2Display.uf2`.** A patched file
+  under any other name is ignored — whatever you want flashed has to *be*
+  `/firmware/FW2Display.uf2` at flash time.
+- **You can keep other UF2s in `/firmware/` and the flasher won't touch them.**
+  That makes the card itself the ideal place to stash your stock backup: copy
+  the original to a second name (e.g. `FW2DisplayOriginal.uf2`) and it sits
+  there untouched as a one-copy restore point — no computer needed to revert.
+
+### Steps
 
 1. **Share the SD card to your computer**: on the running board hold
    **yellow+blue+red** (card A mounts as `NO NAME`).
-2. **Back up** `/firmware/FW2Display.uf2` from the card somewhere safe.
-3. **Patch your backup copy** with this tool; check the printed hashes and run
-   `status` on the output.
-4. **Copy the patched file** over `/firmware/FW2Display.uf2` on the card, then
-   eject the volume cleanly.
+2. **Confirm the card's firmware is stock and back it up *on the card*.** With
+   the card mounted, in `/firmware/`:
+   ```console
+   $ python3 fw2patch.py status FW2Display.uf2        # expect: recognized stock v07
+   $ cp FW2Display.uf2 FW2DisplayOriginal.uf2          # backup, kept on the card
+   ```
+   Do this copy **before** flashing anything patched — otherwise the "backup"
+   is just a copy of an already-patched file. (Also keep a copy off the card if
+   you can; a dead SD card takes the on-card backup with it.)
+3. **Build the patched image straight onto the card**, writing to the exact
+   name the flasher wants:
+   ```console
+   $ python3 fw2patch.py apply FW2DisplayOriginal.uf2 -p lightshow-manual -o FW2Display.uf2 --force
+   ```
+   Check the printed hashes: input `0d49cdd3…`, output `f1fb5469…`
+   (`recognized: FW2Display v07 + lightshow-manual`).
+4. **Eject the volume cleanly.**
 5. **Power-cycle into the app** (hold gray to power off, hold gray to power
    on).
 6. Run **Settings ▸ System ▸ Display Flasher**. The main console logs the
    segments and finishes with `launched … bytes` / `Ok`.
 7. Power-cycle and verify: the LEDs stay dark at boot.
 
-**To revert:** copy your stock backup over `/firmware/FW2Display.uf2` and run
-Display Flasher again.
+### Revert
+
+Restore the stock file over the flashed one and reflash:
+
+```console
+$ cp FW2DisplayOriginal.uf2 FW2Display.uf2     # on the card, in /firmware/
+```
+
+then eject, power-cycle into the app, and run **Display Flasher** again. On v07
+this returns the display CPU to byte-for-byte stock. (Equivalently, if you
+don't have the on-card backup, `fw2patch revert <patched>.uf2 -o FW2Display.uf2`
+reconstructs stock from the patched file.)
 
 ## Safety and recovery
 
@@ -116,7 +156,8 @@ Display Flasher again.
   red-button BOOTSEL path and `picotool`. If your board reports a different
   security state, stop.
 - Only flash a file this tool produced from **your own board's** stock
-  firmware, and keep the stock backup.
+  firmware, and keep the stock backup (the flashing steps keep one on the card
+  as `FW2DisplayOriginal.uf2`).
 
 ## Compatibility
 
